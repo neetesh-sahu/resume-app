@@ -5,19 +5,29 @@ const toB64  = f => new Promise((res,rej)=>{ const r=new FileReader(); r.onload=
 const toText = f => new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsText(f); });
 
 // ── Claude API ────────────────────────────────────────────────────────────────
-// Backend URL — Railway se milega
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
+// API Key — localStorage se liya jayega
+function getKey() { return localStorage.getItem("anthropic_key") || ""; }
 
 async function callClaude(messages, system, maxTokens) {
-  const resp = await fetch(API_URL + "/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messages, system, max_tokens: maxTokens }),
+  const key = getKey();
+  if (!key) throw new Error("API key missing! Page reload karo aur key enter karo.");
+
+  const body = { model:"claude-sonnet-4-20250514", max_tokens:maxTokens, messages };
+  if (system) body.system = system;
+
+  const resp = await fetch("https://api.anthropic.com/v1/messages", {
+    method:"POST",
+    headers:{
+      "Content-Type":"application/json",
+      "x-api-key": key,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    },
+    body: JSON.stringify(body)
   });
   if (!resp.ok) throw new Error("API " + resp.status + ": " + (await resp.text()).slice(0,200));
   const data = await resp.json();
-  if (data.error) throw new Error(data.error);
-  return data.text || "";
+  return data.content?.map(b=>b.text||"").join("").trim();
 }
 
 function parseJSON(text) {
@@ -227,9 +237,71 @@ function Field({label,value,onChange,placeholder,rows,req}) {
   );
 }
 
+// ── API Key Gate Component ───────────────────────────────────────────────────
+function KeyGate({ onSave }) {
+  const [key, setKey] = useState("");
+  const [err, setErr] = useState("");
+
+  const save = () => {
+    const val = key.trim();
+    if (!val) { setErr("Key enter karo!"); return; }
+    if (!val.startsWith("sk-")) { setErr("Invalid key! sk- se shuru honi chahiye"); return; }
+    onSave(val);
+  };
+
+  return (
+    <div style={{position:"fixed",inset:0,background:"#080e1a",zIndex:9999,
+      display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
+      <div style={{background:"#0b1120",border:"1px solid #1e293b",borderRadius:16,
+        padding:"40px 32px",maxWidth:440,width:"100%",textAlign:"center"}}>
+        <div style={{fontSize:40,marginBottom:16}}>🔑</div>
+        <h2 style={{fontFamily:"monospace",fontSize:15,fontWeight:700,
+          color:"#e2e8f0",marginBottom:10,letterSpacing:1}}>
+          ANTHROPIC API KEY
+        </h2>
+        <p style={{fontFamily:"monospace",fontSize:10,color:"#475569",
+          marginBottom:6,lineHeight:1.8}}>
+          App use karne ke liye Anthropic API key chahiye.
+        </p>
+        <a href="https://console.anthropic.com" target="_blank" rel="noreferrer"
+          style={{fontFamily:"monospace",fontSize:10,color:"#6366f1",
+            display:"block",marginBottom:20,textDecoration:"none"}}>
+          👉 console.anthropic.com → API Keys → Create Key
+        </a>
+        <input
+          type="password"
+          value={key}
+          onChange={e=>{ setKey(e.target.value); setErr(""); }}
+          placeholder="sk-ant-api03-xxxx..."
+          onKeyDown={e=>{ if(e.key==="Enter") save(); }}
+          style={{width:"100%",background:"#0f172a",
+            border:`1px solid ${err?"#f87171":"#334155"}`,
+            borderRadius:8,padding:"12px 14px",color:"#e2e8f0",
+            fontFamily:"monospace",fontSize:11,outline:"none",
+            boxSizing:"border-box",marginBottom:8}}
+        />
+        {err && <div style={{color:"#f87171",fontFamily:"monospace",fontSize:10,marginBottom:8}}>{err}</div>}
+        <button onClick={save}
+          style={{width:"100%",padding:"13px",
+            background:"linear-gradient(135deg,#4338ca,#6366f1)",
+            border:"none",borderRadius:8,color:"#fff",
+            fontFamily:"monospace",fontSize:12,fontWeight:700,
+            letterSpacing:2,cursor:"pointer",marginBottom:14}}>
+          ✅ SAVE AND START
+        </button>
+        <p style={{fontFamily:"monospace",fontSize:8,color:"#334155",lineHeight:1.8}}>
+          Key sirf tumhare browser mein save hogi (localStorage).<br/>
+          $5 free credits milte hain signup pe — 300+ resumes ban sakte hain.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 // ── Main App ──────────────────────────────────────────────────────────────────
 export default function App() {
 
+  const [keyOk, setKeyOk] = useState(!!localStorage.getItem("anthropic_key"));
   const [phase,  setPhase]  = useState("form");
   const [ns,     setNs]     = useState({input:"idle",trigger:"idle",data:"idle",latex:"idle",output:"idle"});
   const [logs,   setLogs]   = useState([]);
@@ -269,7 +341,7 @@ export default function App() {
 
   const hasFile   = !!file;
   const hasManual = !!(name.trim()&&role.trim());
-  const canRun    = (hasFile||hasManual) && phase!=="running";
+  const canRun    = (hasFile||hasManual) && phase!=="running" && keyOk;
 
   const run = async () => {
     if (!canRun) return;
@@ -534,6 +606,11 @@ Return ONLY raw LaTeX. No explanation. No markdown. Start with \\documentclass`;
       `}</style>
 
 
+
+      {/* ── API Key Gate ── */}
+      {!keyOk && (
+        <KeyGate onSave={(k)=>{ localStorage.setItem("anthropic_key",k); setKeyOk(true); }}/>
+      )}
 
       <div style={{minHeight:"100vh",background:"#080e1a",color:"#e2e8f0",fontFamily:"'JetBrains Mono',monospace"}}>
 
